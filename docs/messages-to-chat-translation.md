@@ -57,6 +57,7 @@ See the [mounting and DIAL Core configuration example](../README.md#anthropic-me
 | --- | --- | --- |
 | `DIAL_URL` | Unset | DIAL Core base URL. Required: without it every request fails with 500 |
 | `DIAL_API_VERSION` | `2025-01-01-preview` | `api-version` sent to Core by the legacy endpoint only |
+| `MAX_INPUT_IMAGES` | `50` | The most `image` blocks a request may carry, counted in message content, in `tool_result` content and in `document` content. A request with more fails with 400 before the call to Core (see Errors). `0` turns the check off; any other value that is not a non-negative integer logs a warning and means `50` |
 | `DIAL_SDK_LOG` | `WARNING` | Level of the `aidial_sdk` logger the translator logs to (see [logging](logging.md)). `DEBUG` logs inbound request bodies and outgoing responses or SSE chunks |
 
 The deployment is taken from the `x-dial-deployment-id` header that DIAL Core sets, falling back to the `x-dial-override-name` header.
@@ -261,7 +262,9 @@ Every error is Anthropic-shaped: `{"type": "error", "error": {"type": "...", "me
 | Failure | HTTP status | `error.type` |
 | --- | --- | --- |
 | Invalid JSON, unknown role, bad effort, `image` with a `file` source, `document` with a `url` or `file` source | 400 | `invalid_request_error` |
-| Upstream 401, 402, 403, 404, 409, 413, 429 | Same | `authentication_error`, `billing_error`, `permission_error`, `not_found_error`, `conflict_error`, `request_too_large`, `rate_limit_error` |
+| More images than `MAX_INPUT_IMAGES`: `prompt is too long: 63 images > 50 maximum (the model behind this endpoint accepts at most 50 images per request)` | 400 | `invalid_request_error` |
+| Upstream size limit: a 413, a 4xx whose message has `maximum number of images`, or the `context_length_exceeded` code (in an HTTP error or in a stream error). The message is `prompt is too long: ` and then the upstream message | 400 | `invalid_request_error` |
+| Upstream 401, 402, 403, 404, 409, 429 | Same | `authentication_error`, `billing_error`, `permission_error`, `not_found_error`, `conflict_error`, `rate_limit_error` |
 | Other upstream 4xx | Same | `invalid_request_error` |
 | Upstream 504 | Same | `timeout_error` |
 | Upstream 503 or 529 | Same | `overloaded_error` |
@@ -270,5 +273,6 @@ Every error is Anthropic-shaped: `{"type": "error", "error": {"type": "...", "me
 | `DIAL_URL` unset, or an unexpected exception (including a body with a missing or mistyped field) | 500 | `api_error` |
 
 - Upstream error messages are passed through. A 500 carries a generic message; the details go to the server log.
+- Claude Code compacts the conversation and sends the turn again when an error message starts with `prompt is too long`, so the translator answers the size limits of the request with this prefix. An upstream message that already starts with it (in any case) gets no second prefix. Without the prefix, Claude Code sends the image-limit 400 again with the same images, and stops on a 413.
 - Before streaming starts, errors are JSON with an HTTP status. Once a stream has started, a failure becomes a final `error` event.
 - An error object Core writes into the stream keeps its kind (by its `type` or `code`): `invalid_request_error` stays `invalid_request_error`, `rate_limit_exceeded` becomes `rate_limit_error`, and anything else is `api_error`. A failure inside the translator is `api_error` with a generic message.

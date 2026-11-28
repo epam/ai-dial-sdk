@@ -80,6 +80,7 @@ def core_headers(request: Request) -> dict[str, str | Omit]:
 # An error event in a stream has no status code, only a type or a code
 _STREAM_ERROR_STATUS_CODES: dict[str | None, int] = {
     "invalid_request_error": 400,
+    "context_length_exceeded": 400,
     "rate_limit_exceeded": 429,
 }
 
@@ -105,7 +106,9 @@ def _from_core_error(e: openai.APIError) -> DIALException:
     match e:
         case openai.APIStatusError():
             return DIALException(
-                _extract_error_message(e), status_code=e.status_code
+                _extract_error_message(e),
+                status_code=e.status_code,
+                code=e.code,
             )
         case openai.APIConnectionError():
             log.error(f"Failed to reach DIAL Core: {e}")
@@ -117,7 +120,9 @@ def _from_core_error(e: openai.APIError) -> DIALException:
                 or _STREAM_ERROR_STATUS_CODES.get(e.code)
                 or 500
             )
-            return DIALException(e.message, status_code=status_code)
+            return DIALException(
+                e.message, status_code=status_code, code=e.code
+            )
 
 
 @contextmanager
