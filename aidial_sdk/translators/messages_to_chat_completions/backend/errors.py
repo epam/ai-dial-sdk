@@ -1,15 +1,16 @@
-from collections.abc import AsyncGenerator, Generator
-from contextlib import aclosing, contextmanager
+import functools
+from collections.abc import Awaitable, Callable
+from typing import ParamSpec, TypeVar
 
 import openai
-from openai.types.chat import ChatCompletionChunk
 
+from aidial_sdk._errors import to_dial_exception
 from aidial_sdk.exceptions import HTTPException as DIALException
 from aidial_sdk.exceptions import InvalidRequestError
-from aidial_sdk.translators.messages_to_chat_completions.backend.client import (
-    Heartbeat,
-)
 from aidial_sdk.utils.logging import logger as log
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 # An error event in a stream has no status code, only a type or a code
 _STREAM_ERROR_STATUS_CODES: dict[str | None, int] = {
@@ -87,19 +88,23 @@ def _to_prompt_too_long(e: DIALException) -> DIALException:
     return InvalidRequestError(message)
 
 
-@contextmanager
-def backend_errors() -> Generator[None]:
-    try:
-        yield
-    except (openai.APIError, DIALException) as e:
-        error = _from_core_error(e) if isinstance(e, openai.APIError) else e
-        raise _to_prompt_too_long(error) from e
+def map_upstream_errors(e: Exception) -> DIALException:
+    error = (
+        _from_core_error(e)
+        if isinstance(e, openai.APIError)
+        else to_dial_exception(e)
+    )
+    return _to_prompt_too_long(error)
 
 
-async def with_backend_errors(
-    events: AsyncGenerator[ChatCompletionChunk | Heartbeat, None],
-) -> AsyncGenerator[ChatCompletionChunk | Heartbeat, None]:
-    async with aclosing(events):
-        with backend_errors():
-            async for event in events:
-                yield event
+def mapping_upstream_errors(
+    fn: Callable[_P, Awaitable[_R]],
+) -> Callable[_P, Awaitable[_R]]:
+    @functools.wraps(fn)
+    async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await fn(*args, **kwargs)
+        except (openai.APIError, DIALException) as e:
+            raise map_upstream_errors(e) from e
+
+    return _wrapper

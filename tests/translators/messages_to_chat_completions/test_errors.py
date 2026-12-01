@@ -2,6 +2,7 @@ import json
 from typing import Never
 
 import httpx
+import openai
 import pytest
 import respx
 from fastapi import Request, Response
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 from aidial_sdk._errors import error_handler
 from aidial_sdk.exceptions import HTTPException as DIALException
 from aidial_sdk.translators.messages_to_chat_completions.backend.errors import (
-    backend_errors,
+    map_upstream_errors,
 )
 from aidial_sdk.translators.messages_to_chat_completions.backend.http import (
     ChatClientHttp,
@@ -40,9 +41,9 @@ async def _core_error(status: int, body: dict | str) -> DIALException:
                 core_headers={},
                 heartbeat_interval=None,
             )
-            with pytest.raises(DIALException) as e, backend_errors():
+            with pytest.raises(openai.APIError) as e:
                 await client.create_block({})
-    return e.value
+    return map_upstream_errors(e.value)
 
 
 @pytest.mark.parametrize(

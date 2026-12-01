@@ -162,6 +162,7 @@ async def run_sse_stream(
     state: AnthropicStreamState,
     on_item: Callable[[_T], Iterable[bytes]],
     on_finalize: Callable[[], Iterable[bytes]] | None = None,
+    to_error: Callable[[Exception], DIALException] = to_dial_exception,
 ) -> AsyncIterator[bytes]:
     try:
         async for item in stream:
@@ -171,7 +172,7 @@ async def run_sse_stream(
             for chunk in on_finalize():
                 yield chunk
     except Exception as e:
-        for chunk in state.emit_error(to_dial_exception(e)):
+        for chunk in state.emit_error(to_error(e)):
             yield chunk
     finally:
         await stream.aclose()

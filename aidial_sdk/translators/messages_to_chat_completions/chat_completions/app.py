@@ -16,8 +16,7 @@ from aidial_sdk.translators.messages_to_chat_completions.backend.client import (
     ChatClient,
 )
 from aidial_sdk.translators.messages_to_chat_completions.backend.errors import (
-    backend_errors,
-    with_backend_errors,
+    mapping_upstream_errors,
 )
 from aidial_sdk.translators.messages_to_chat_completions.backend.http import (
     ChatClientHttp,
@@ -52,6 +51,7 @@ async def _not_found(request: Request) -> Response:
     return error.to_fastapi_response("anthropic")
 
 
+@mapping_upstream_errors
 async def handle_anthropic_messages(
     request: Request, client: ChatClient
 ) -> Response:
@@ -72,17 +72,13 @@ async def handle_anthropic_messages(
         log.debug(f"chat request: {json.dumps(body)}")
 
     if chat_request.stream:
-        with backend_errors():
-            events, headers = await client.create_stream(body)
+        events, headers = await client.create_stream(body)
         resp = StreamingResponse(
-            translate_stream(
-                with_backend_errors(events), deployment, translation_state
-            ),
+            translate_stream(events, deployment, translation_state),
             media_type="text/event-stream",
         )
     else:
-        with backend_errors():
-            completion, headers = await client.create_block(body)
+        completion, headers = await client.create_block(body)
         message = to_anthropic_response(
             completion, deployment, translation_state
         )
