@@ -204,6 +204,70 @@ async def test_handler_headers_are_kept(stream: bool) -> None:
     )
 
 
+_PATH = "x-dial-cache-breakpoint-path"
+_EXPIRE_AT = "x-dial-cache-expire-at"
+
+_CACHED_REQUEST = {
+    "model": "gpt-5.5",
+    "max_tokens": 100,
+    "system": "Be brief",
+    "messages": [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello"},
+        {"role": "user", "content": "More"},
+    ],
+}
+
+
+async def _cache_headers(
+    stream: bool,
+    request_headers: dict[str, str],
+    response_headers: dict[str, str],
+) -> tuple[ScriptedResponses, httpx.Response]:
+    handler = ScriptedResponses(replying("Hello", **response_headers))
+    response = await _http_client(create_app(handler)).post(
+        "/anthropic/v1/messages",
+        json={**_CACHED_REQUEST, "stream": stream},
+        headers=request_headers,
+    )
+    assert response.status_code == 200
+    return handler, response
+
+
+async def test_cache_breakpoint_paths_are_translated(stream: bool) -> None:
+    handler, response = await _cache_headers(
+        stream,
+        {_PATH: "prefix.body.messages[1].content[0]"},
+        {_PATH: "prefix.body.input[2]", _EXPIRE_AT: "1893456000"},
+    )
+
+    assert handler.requests[0].headers[_PATH] == "prefix.body.input[1]"
+    assert response.headers[_PATH] == "prefix.body.messages[2].content[0]"
+    assert response.headers[_EXPIRE_AT] == "1893456000"
+
+
+async def test_cache_breakpoint_is_optional(stream: bool) -> None:
+    handler, response = await _cache_headers(stream, {}, {})
+
+    assert _PATH not in handler.requests[0].headers
+    assert _PATH not in response.headers
+    assert _EXPIRE_AT not in response.headers
+
+
+async def test_untranslatable_cache_breakpoint_is_dropped(
+    stream: bool,
+) -> None:
+    handler, response = await _cache_headers(
+        stream,
+        {_PATH: "prefix.body.messages[7].content[0]"},
+        {_PATH: "prefix.body.input[-1]", _EXPIRE_AT: "1893456000"},
+    )
+
+    assert _PATH not in handler.requests[0].headers
+    assert _PATH not in response.headers
+    assert _EXPIRE_AT not in response.headers
+
+
 async def test_heartbeat_is_a_ping() -> None:
     def _reply(_: dict[str, Any]) -> Response:
         return StreamingResponse(

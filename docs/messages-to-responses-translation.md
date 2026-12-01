@@ -7,6 +7,8 @@ The translator serves the Anthropic Messages API by a Responses API handler of t
 - [Response: Responses → Anthropic](#response-responses--anthropic)
 - [Streaming: Responses events → Anthropic SSE](#streaming-responses-events--anthropic-sse)
 - [Errors](#errors)
+- [Cache breakpoint headers](#cache-breakpoint-headers)
+- [Limitations](#limitations)
 
 ## Endpoints
 
@@ -17,7 +19,7 @@ The translator serves the Anthropic Messages API by a Responses API handler of t
 
 Any other path of the mount, `count_tokens` included, returns an Anthropic-shaped 404.
 
-The handler gets the headers of the Messages request. DIAL Core gets only these ones:
+The handler gets the headers of the Messages request, with the cache breakpoint path [translated](#cache-breakpoint-headers). DIAL Core gets only these ones:
 
 | Header | Why |
 | --- | --- |
@@ -215,3 +217,29 @@ Every error is Anthropic-shaped: `{"type": "error", "error": {"type": "...", "me
 | `status: "failed"` or an `error` event with any other code | 500 |
 
 Once a stream has started, a failure becomes a final `error` event of the same type.
+
+## Cache breakpoint headers
+
+DIAL Core addresses the cache breakpoint by a path into the body of the request it sent, which differs between the APIs, so the translator translates the paths. A header the input doesn't carry isn't made up:
+
+| Message | `x-dial-cache-breakpoint-path` | `x-dial-cache-expire-at` |
+| --- | --- | --- |
+| Incoming Messages request | Messages path | Not sent by DIAL Core |
+| Request to the handler | Responses path | — |
+| Response of the handler | Responses path | Passed through |
+| Outgoing Messages response | Messages path | Passed through |
+
+A path names the last element of a prefix of the body. A path is translated into the element of the other body that the prefix up to it is translated into:
+
+| Messages path | Responses path |
+| --- | --- |
+| `prefix.body.tools[i]` | `prefix.body.tools[i]` |
+| `prefix.body.system[i]` | `prefix.body.instructions[0]`: the system is joined into one string. Without instructions, the last tool |
+| `prefix.body.messages[i].content[j]` | `prefix.body.input[k]`: the last `input` item of the message `i`, as its blocks aren't translated one to one. Without `input` items up to the message, the instructions, or the last tool |
+
+The other way round, a Responses path is translated into the last element of the Messages body whose prefix fits in the prefix up to it. A path with no such element is dropped with a debug log, together with the `x-dial-cache-expire-at` of the response. The headers of an error response are dropped.
+
+## Limitations
+
+- `cache_control` isn't translated into a Responses API parameter, e.g. `prompt_cache_key`. A breakpoint is only reported by the handler in the headers above.
+- A cache breakpoint inside a message is translated as the one at the end of the message.

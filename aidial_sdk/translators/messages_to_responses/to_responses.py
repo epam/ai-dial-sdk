@@ -107,12 +107,20 @@ class ResponsesRequest(TypedDict, total=False):
 
 
 def to_responses_request(
-    req: MessageCreateParams, translation_state: TranslationState
+    req: MessageCreateParams,
+    translation_state: TranslationState,
+    input_ends: list[int] | None = None,
 ) -> ResponsesRequest:
+    """`input_ends` is filled with the number of the `input` items that the
+    messages up to each of the messages of the request are translated into."""
     _warn_dropped(req)
 
     request: ResponsesRequest = {
-        "input": _to_input_items(req, translation_state),
+        "input": _to_input_items(
+            req,
+            translation_state,
+            input_ends if input_ends is not None else [],
+        ),
         # The Messages API keeps no state between the requests
         "store": False,
         # Replays the reasoning of the previous turns without stored state
@@ -245,23 +253,30 @@ def _to_instructions(
 
 
 def _to_input_items(
-    req: MessageCreateParams, translation_state: TranslationState
+    req: MessageCreateParams,
+    translation_state: TranslationState,
+    input_ends: list[int],
 ) -> list[InputItem]:
     items: list[InputItem] = []
-    for message in visible_messages(req["messages"]):
-        match message["role"]:
-            case "user":
-                items.extend(_from_user_turn(message["content"]))
-            case "assistant":
-                items.extend(
-                    _from_assistant_turn(message["content"], translation_state)
-                )
-            case "system":
-                items.extend(_from_system_turn(message["content"]))
-            case unsupported:
-                raise InvalidRequestError(
-                    f"Unsupported message role: {unsupported}"
-                )
+    visible = {id(message) for message in visible_messages(req["messages"])}
+    for message in req["messages"]:
+        if id(message) in visible:
+            match message["role"]:
+                case "user":
+                    items.extend(_from_user_turn(message["content"]))
+                case "assistant":
+                    items.extend(
+                        _from_assistant_turn(
+                            message["content"], translation_state
+                        )
+                    )
+                case "system":
+                    items.extend(_from_system_turn(message["content"]))
+                case unsupported:
+                    raise InvalidRequestError(
+                        f"Unsupported message role: {unsupported}"
+                    )
+        input_ends.append(len(items))
     return items
 
 

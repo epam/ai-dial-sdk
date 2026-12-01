@@ -13,6 +13,10 @@ from pydantic import BaseModel, ValidationError
 from starlette.datastructures import MutableHeaders
 
 from aidial_sdk._errors import Handler
+from aidial_sdk.deployment._headers import (
+    DIAL_CACHE_BREAKPOINT_PATH,
+    DIAL_CACHE_EXPIRE_AT,
+)
 from aidial_sdk.deployment.from_request_mixin import get_client_deployment_id
 from aidial_sdk.exceptions import HTTPException as DIALException
 from aidial_sdk.exceptions import InvalidRequestError
@@ -23,6 +27,7 @@ from aidial_sdk.translators._messages.sse_stream import (
 from aidial_sdk.translators._messages.translation_state import (
     TranslationState,
 )
+from aidial_sdk.translators.messages_to_responses.cache_paths import CachePaths
 from aidial_sdk.translators.messages_to_responses.from_responses import (
     to_anthropic_message,
 )
@@ -51,16 +56,34 @@ def to_messages_handler(responses_handler: Handler) -> Handler:
             ) from e
 
         translation_state = TranslationState()
-        body = to_responses_request(req, translation_state)
+        input_ends: list[int] = []
+        body = to_responses_request(req, translation_state, input_ends)
+        cache_paths = CachePaths(
+            req,
+            has_instructions="instructions" in body,
+            input_ends=input_ends,
+        )
         if log.isEnabledFor(logging.DEBUG):
             log.debug(f"responses request: {json.dumps(body)}")
 
         model = get_client_deployment_id(request.headers, req.get("model"))
-        response = await _call(responses_handler, with_json_body(request, body))
+        response = await _call(
+            responses_handler,
+            with_json_body(
+                request,
+                body,
+                headers={
+                    DIAL_CACHE_BREAKPOINT_PATH: _to_responses_path(
+                        request, cache_paths
+                    )
+                },
+            ),
+        )
         if response.status_code >= 400:
             raise await _from_error_response(response)
 
         headers = _without_body_headers(response)
+        _to_messages_cache_headers(headers, cache_paths)
         if body["stream"]:
             return StreamingResponse(
                 translate_stream(
@@ -117,6 +140,34 @@ def _without_body_headers(response: Response) -> MutableHeaders:
     return headers
 
 
+def _to_responses_path(request: Request, cache_paths: CachePaths) -> str | None:
+    if (path := request.headers.get(DIAL_CACHE_BREAKPOINT_PATH)) is None:
+        return None
+    if (translated := cache_paths.to_responses(path)) is None:
+        log.debug(
+            f"Dropping the cache breakpoint path: no element of the "
+            f"Responses body it is translated into: {path}"
+        )
+    return translated
+
+
+def _to_messages_cache_headers(
+    headers: MutableHeaders, cache_paths: CachePaths
+) -> None:
+    if (path := headers.get(DIAL_CACHE_BREAKPOINT_PATH)) is None:
+        return
+    if (translated := cache_paths.to_messages(path)) is not None:
+        headers[DIAL_CACHE_BREAKPOINT_PATH] = translated
+        return
+    log.debug(
+        f"Dropping the cache breakpoint: no element of the Messages body "
+        f"it is translated into: {path}"
+    )
+    # The expiration belongs to the dropped breakpoint
+    del headers[DIAL_CACHE_BREAKPOINT_PATH]
+    del headers[DIAL_CACHE_EXPIRE_AT]
+
+
 class _Error(BaseModel):
     message: str
 
@@ -136,10 +187,12 @@ async def _from_error_response(response: Response) -> DIALException:
             body.decode(errors="replace")
             or f"The Responses API handler answered {response.status_code}"
         )
+    headers = _without_body_headers(response)
+    # A failed response isn't cached
+    del headers[DIAL_CACHE_BREAKPOINT_PATH]
+    del headers[DIAL_CACHE_EXPIRE_AT]
     return DIALException(
-        message,
-        status_code=response.status_code,
-        headers=dict(_without_body_headers(response)),
+        message, status_code=response.status_code, headers=dict(headers)
     )
 
 
