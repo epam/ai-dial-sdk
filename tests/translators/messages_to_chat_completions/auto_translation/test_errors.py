@@ -18,6 +18,7 @@ from tests.translators.messages_to_chat_completions.auto_translation.helpers imp
     replying,
 )
 
+_PROMPT_TOO_LONG = "prompt is too long"
 _RUNTIME_ERROR_MESSAGE = "Error during processing the request"
 
 

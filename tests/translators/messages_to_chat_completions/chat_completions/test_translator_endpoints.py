@@ -840,35 +840,6 @@ async def test_a_size_limit_error_core_writes_into_the_stream_is_prompt_too_long
     )
 
 
-async def test_too_many_images_are_refused_without_calling_core(
-    monkeypatch: pytest.MonkeyPatch,
-    client: httpx.AsyncClient,
-    mock_core: respx.MockRouter,
-) -> None:
-    monkeypatch.setenv("MAX_INPUT_IMAGES", "1")
-    image = {
-        "type": "image",
-        "source": {"type": "url", "url": "https://example.com/a.png"},
-    }
-    route = mock_core.post(_CORE_PATH).respond(json=_RESPONSE_OBJECT)
-
-    response = await client.post(
-        _MESSAGES_URL,
-        json={
-            **_MESSAGES_BODY,
-            "messages": [{"role": "user", "content": [image, image]}],
-        },
-    )
-
-    assert response.status_code == 400
-    assert response.json()["error"] == {
-        "type": "invalid_request_error",
-        "message": "prompt is too long: 2 images > 1 maximum (the model "
-        "behind this endpoint accepts at most 1 images per request)",
-    }
-    assert not route.called
-
-
 @pytest.mark.parametrize("sequences", [["STOP"], ["a", "b", "c", "d", "e"]])
 async def test_stop_sequences_are_forwarded(
     client: httpx.AsyncClient,
