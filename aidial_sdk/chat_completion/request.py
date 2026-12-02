@@ -53,6 +53,7 @@ class CustomContent(ExtraAllowModel):
     state: dict | None = None
     form_value: Any | None = None
     form_schema: Any | None = None
+    configuration_schema: Any | None = None
 
 
 class FunctionCall(ExtraAllowModel):
