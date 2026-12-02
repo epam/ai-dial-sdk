@@ -19,6 +19,9 @@ from openai.types.completion_usage import CompletionUsage
 from aidial_sdk.translators.messages_to_chat_completions.backend.client import (
     Heartbeat,
 )
+from aidial_sdk.translators.messages_to_chat_completions.backend.errors import (
+    map_upstream_errors,
+)
 from aidial_sdk.translators.messages_to_chat_completions.chat_completions._reasoning_content import (
     ReasoningContentProvider,
 )
@@ -231,5 +234,6 @@ async def translate_stream(
         state,
         state.handle,
         on_finalize=state.finalize,
+        to_error=map_upstream_errors,
     ):
         yield chunk

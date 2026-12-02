@@ -261,7 +261,8 @@ Every error is Anthropic-shaped: `{"type": "error", "error": {"type": "...", "me
 | Failure | HTTP status | `error.type` |
 | --- | --- | --- |
 | Invalid JSON, unknown role, bad effort, `image` with a `file` source, `document` with a `url` or `file` source | 400 | `invalid_request_error` |
-| Upstream 401, 402, 403, 404, 409, 413, 429 | Same | `authentication_error`, `billing_error`, `permission_error`, `not_found_error`, `conflict_error`, `request_too_large`, `rate_limit_error` |
+| Upstream size limit: a 413, a 4xx about the number of images, or `context_length_exceeded` (see [Size-limit errors and Claude Code](#size-limit-errors-and-claude-code)) | 400 | `invalid_request_error` |
+| Upstream 401, 402, 403, 404, 409, 429 | Same | `authentication_error`, `billing_error`, `permission_error`, `not_found_error`, `conflict_error`, `rate_limit_error` |
 | Other upstream 4xx | Same | `invalid_request_error` |
 | Upstream 504 | Same | `timeout_error` |
 | Upstream 503 or 529 | Same | `overloaded_error` |
@@ -272,3 +273,21 @@ Every error is Anthropic-shaped: `{"type": "error", "error": {"type": "...", "me
 - Upstream error messages are passed through. A 500 carries a generic message; the details go to the server log.
 - Before streaming starts, errors are JSON with an HTTP status. Once a stream has started, a failure becomes a final `error` event.
 - An error object Core writes into the stream keeps its kind (by its `type` or `code`): `invalid_request_error` stays `invalid_request_error`, `rate_limit_exceeded` becomes `rate_limit_error`, and anything else is `api_error`. A failure inside the translator is `api_error` with a generic message.
+
+### Size-limit errors and Claude Code
+
+Claude Code compacts the conversation and resends the turn when it gets a 400 whose message contains `prompt is too long` (any case). The translator rewrites these upstream errors into 400 `invalid_request_error` with the message `prompt is too long: <upstream message>` (no second prefix if there is one already):
+
+- a 413;
+- a 4xx whose message has `maximum number of images`;
+- the `context_length_exceeded` code, in an HTTP error or in a stream error.
+
+What Claude Code does without the rewrite:
+
+| Upstream error | Claude Code |
+| --- | --- |
+| The image-limit 400 | Does not recognize it: retries twice, stops with `API Error: 400`, and fails the same way on every next turn, because the images stay in the history |
+| 413 `request_too_large` | Stops with `Request too large (max 32MB)`, never compacts |
+| `context_length_exceeded` | Compacts if the message has a common wording (for example OpenAI's `maximum context length`); otherwise stops |
+
+A conversation of a single turn cannot be compacted: Claude Code stops either way.

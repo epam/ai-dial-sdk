@@ -15,6 +15,9 @@ from aidial_sdk.exceptions import InvalidRequestError, ResourceNotFoundError
 from aidial_sdk.translators.messages_to_chat_completions.backend.client import (
     ChatClient,
 )
+from aidial_sdk.translators.messages_to_chat_completions.backend.errors import (
+    mapping_upstream_errors,
+)
 from aidial_sdk.translators.messages_to_chat_completions.backend.http import (
     ChatClientHttp,
     core_headers,
@@ -48,6 +51,7 @@ async def _not_found(request: Request) -> Response:
     return error.to_fastapi_response("anthropic")
 
 
+@mapping_upstream_errors
 async def handle_anthropic_messages(
     request: Request, client: ChatClient
 ) -> Response:
