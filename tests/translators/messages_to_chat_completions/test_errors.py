@@ -2,6 +2,7 @@ import json
 from typing import Never
 
 import httpx
+import openai
 import pytest
 import respx
 from fastapi import Request, Response
@@ -9,6 +10,9 @@ from pydantic import BaseModel, ValidationError
 
 from aidial_sdk._errors import error_handler
 from aidial_sdk.exceptions import HTTPException as DIALException
+from aidial_sdk.translators.messages_to_chat_completions.backend.errors import (
+    map_upstream_errors,
+)
 from aidial_sdk.translators.messages_to_chat_completions.backend.http import (
     ChatClientHttp,
     core_v1_client,
@@ -37,9 +41,9 @@ async def _core_error(status: int, body: dict | str) -> DIALException:
                 core_headers={},
                 heartbeat_interval=None,
             )
-            with pytest.raises(DIALException) as e:
+            with pytest.raises(openai.APIError) as e:
                 await client.create_block({})
-    return e.value
+    return map_upstream_errors(e.value)
 
 
 @pytest.mark.parametrize(
@@ -52,7 +56,6 @@ async def _core_error(status: int, body: dict | str) -> DIALException:
         (403, "permission_error"),
         (404, "not_found_error"),
         (409, "conflict_error"),
-        (413, "request_too_large"),
         (429, "rate_limit_error"),
         (500, "api_error"),
         (502, "api_error"),
@@ -74,6 +77,16 @@ async def test_upstream_error_preserves_status_and_maps_type(
         "type": "error",
         "error": {"type": expected, "message": "upstream failure"},
     }
+
+
+async def test_413_is_request_too_large() -> None:
+    response = await _anthropic_error(
+        DIALException("too large", status_code=413)
+    )
+    assert response.status_code == 413
+    assert json.loads(bytes(response.body))["error"]["type"] == (
+        "request_too_large"
+    )
 
 
 @pytest.mark.parametrize(

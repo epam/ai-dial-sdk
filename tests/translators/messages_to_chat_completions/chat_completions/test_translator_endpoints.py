@@ -577,6 +577,7 @@ async def test_missing_dial_url_returns_500(
 @pytest.mark.parametrize(
     "status, expected_type",
     [
+        (400, "invalid_request_error"),
         (422, "invalid_request_error"),
         (429, "rate_limit_error"),
         (529, "overloaded_error"),
@@ -722,6 +723,120 @@ async def test_an_error_core_writes_into_the_stream_keeps_its_kind(
     assert events[-1] == (
         "error",
         {"type": "error", "error": {"type": expected_type, "message": "nope"}},
+    )
+
+
+_CONTEXT_LENGTH_MESSAGE = "This model's maximum context length is 8192 tokens."
+_IMAGE_LIMIT_MESSAGE = (
+    "Exceeded maximum number of images (50) allowed in the request."
+)
+
+
+@pytest.mark.parametrize(
+    "status, error, message",
+    [
+        (
+            413,
+            {"message": "Request body is too large"},
+            "prompt is too long: Request body is too large",
+        ),
+        (
+            400,
+            {"message": _IMAGE_LIMIT_MESSAGE, "code": "BadRequest"},
+            f"prompt is too long: {_IMAGE_LIMIT_MESSAGE}",
+        ),
+        (
+            422,
+            {"message": "EXCEEDED MAXIMUM NUMBER OF IMAGES"},
+            "prompt is too long: EXCEEDED MAXIMUM NUMBER OF IMAGES",
+        ),
+        (
+            400,
+            {
+                "message": _CONTEXT_LENGTH_MESSAGE,
+                "code": "context_length_exceeded",
+            },
+            f"prompt is too long: {_CONTEXT_LENGTH_MESSAGE}",
+        ),
+        (
+            413,
+            {"message": "Prompt Is Too Long: request body 9 bytes > 8 maximum"},
+            "Prompt Is Too Long: request body 9 bytes > 8 maximum",
+        ),
+    ],
+    ids=[
+        "413",
+        "image-limit",
+        "image-limit-any-case",
+        "context-length",
+        "already-prefixed",
+    ],
+)
+@pytest.mark.parametrize("stream", [False, True], ids=["block", "stream"])
+async def test_a_size_limit_error_from_core_is_prompt_too_long(
+    client: httpx.AsyncClient,
+    mock_core: respx.MockRouter,
+    status: int,
+    error: dict[str, object],
+    message: str,
+    stream: bool,
+) -> None:
+    mock_core.post(_CORE_PATH).respond(
+        status_code=status, json={"error": error}
+    )
+    response = await client.post(
+        _MESSAGES_URL, json={**_MESSAGES_BODY, "stream": stream}
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "type": "error",
+        "error": {"type": "invalid_request_error", "message": message},
+    }
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (
+            {
+                "message": _CONTEXT_LENGTH_MESSAGE,
+                "code": "context_length_exceeded",
+            },
+            f"prompt is too long: {_CONTEXT_LENGTH_MESSAGE}",
+        ),
+        (
+            {"message": _IMAGE_LIMIT_MESSAGE, "type": "invalid_request_error"},
+            f"prompt is too long: {_IMAGE_LIMIT_MESSAGE}",
+        ),
+    ],
+    ids=["context-length", "image-limit"],
+)
+async def test_a_size_limit_error_core_writes_into_the_stream_is_prompt_too_long(
+    client: httpx.AsyncClient,
+    mock_core: respx.MockRouter,
+    error: dict[str, object],
+    message: str,
+) -> None:
+    upstream_sse = (
+        b'data: {"id": "chatcmpl_1", "model": "gpt-5.5", "choices": '
+        b'[{"index": 0, "delta": {"content": "Hi"}, "finish_reason": null}]}'
+        b"\n\n" + f"data: {json.dumps({'error': error})}\n\n".encode()
+    )
+    mock_core.post(_CORE_PATH).respond(
+        content=upstream_sse, content_type="text/event-stream"
+    )
+    response = await client.post(
+        _MESSAGES_URL, json={**_MESSAGES_BODY, "stream": True}
+    )
+
+    events = parse_anthropic_sse(response.content)
+    assert events[-1] == (
+        "error",
+        {
+            "type": "error",
+            "error": {"type": "invalid_request_error", "message": message},
+        },
     )
 
 
