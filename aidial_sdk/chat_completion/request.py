@@ -53,7 +53,6 @@ class CustomContent(ExtraAllowModel):
     state: dict | None = None
     form_value: Any | None = None
     form_schema: Any | None = None
-    configuration_schema: Any | None = None
 
 
 class FunctionCall(ExtraAllowModel):
@@ -140,6 +139,7 @@ class CacheBreakpoint(ExtraAllowModel):
 
 class MessageCustomFields(ExtraAllowModel):
     cache_breakpoint: CacheBreakpoint | None = None
+    configuration: dict[str, Any] | None = None
 
 
 class Message(ExtraAllowModel):
@@ -322,4 +322,40 @@ class ChatCompletionRequest(AzureChatCompletionRequest):
 
 
 class Request(ChatCompletionRequest, FromRequestDeploymentMixin):
-    pass
+    @model_validator(mode="before")
+    @classmethod
+    def _fallback_configuration(cls, values: Any) -> Any:
+        """
+        If the request doesn't carry its own configuration, take it from
+        the last assistant message that has custom_fields.configuration.
+        The client-sent configuration always wins; the fallback replaces
+        the configuration wholesale (no merging).
+        """
+        if not isinstance(values, dict):
+            return values
+
+        custom_fields = values.get("custom_fields")
+        if custom_fields is not None and not isinstance(custom_fields, dict):
+            return values
+        if isinstance(custom_fields, dict) and (
+            custom_fields.get("configuration") is not None
+        ):
+            return values
+
+        for message in reversed(values.get("messages") or []):
+            if not isinstance(message, dict):
+                continue
+            if message.get("role") != Role.ASSISTANT.value:
+                continue
+            message_fields = message.get("custom_fields")
+            if not isinstance(message_fields, dict):
+                continue
+            configuration: Any = message_fields.get("configuration")
+            if configuration is None:
+                continue
+            if custom_fields is None:
+                custom_fields = values["custom_fields"] = {}
+            custom_fields["configuration"] = dict(configuration)
+            break
+
+        return values
