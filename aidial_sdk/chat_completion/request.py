@@ -339,10 +339,9 @@ class Request(ChatCompletionRequest, FromRequestDeploymentMixin):
             return self.custom_fields.configuration
 
         for message in reversed(self.messages):
-            if message.role != Role.ASSISTANT:
-                continue
             if (
-                message.custom_fields is not None
+                message.role == Role.ASSISTANT
+                and message.custom_fields is not None
                 and message.custom_fields.configuration is not None
             ):
                 return message.custom_fields.configuration
