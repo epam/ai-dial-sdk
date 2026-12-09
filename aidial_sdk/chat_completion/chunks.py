@@ -335,6 +335,29 @@ class FormSchemaChunk(BaseChunk):
         }
 
 
+class ConfigurationChunk(BaseChunk):
+    choice_index: int
+    configuration: dict
+
+    def __init__(self, choice_index: int, configuration: dict):
+        self.choice_index = choice_index
+        self.configuration = configuration
+
+    def to_dict(self):
+        return {
+            "choices": [
+                {
+                    "index": self.choice_index,
+                    "finish_reason": None,
+                    "delta": {
+                        "custom_fields": {"configuration": self.configuration}
+                    },
+                }
+            ],
+            "usage": None,
+        }
+
+
 class NameStageChunk(BaseChunk):
     choice_index: int
     stage_index: int

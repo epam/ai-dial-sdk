@@ -8,6 +8,7 @@ from aidial_sdk.chat_completion.choice_base import ChoiceBase
 from aidial_sdk.chat_completion.chunks import (
     AttachmentChunk,
     BaseChunk,
+    ConfigurationChunk,
     ContentChunk,
     EndChoiceChunk,
     FormSchemaChunk,
@@ -37,6 +38,7 @@ class Choice(ChoiceBase):
     _closed: bool
     _state_submitted: bool
     _schema_submitted: bool
+    _configuration_submitted: bool
     _last_finish_reason: FinishReason | None
 
     def __init__(self, queue: ChunkQueue, choice_index: int):
@@ -50,6 +52,7 @@ class Choice(ChoiceBase):
         self._closed = False
         self._state_submitted = False
         self._schema_submitted = False
+        self._configuration_submitted = False
         self._last_finish_reason = None
 
     def __enter__(self):
@@ -193,6 +196,22 @@ class Choice(ChoiceBase):
 
         self._schema_submitted = True
         self.send_chunk(FormSchemaChunk(self._index, form_schema))
+
+    def set_configuration(self, configuration: dict) -> None:
+        if self._configuration_submitted:
+            raise runtime_error("Trying to set configuration twice")
+
+        if not self._opened:
+            raise runtime_error(
+                "Trying to append configuration to an unopened choice"
+            )
+        if self._closed:
+            raise runtime_error(
+                "Trying to append configuration to a closed choice"
+            )
+
+        self._configuration_submitted = True
+        self.send_chunk(ConfigurationChunk(self._index, configuration))
 
     def create_stage(self, name: str | None = None) -> Stage:
         return self._create_stage(name, parent=None)
