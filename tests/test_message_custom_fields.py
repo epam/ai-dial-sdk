@@ -169,14 +169,8 @@ class EchoRequestConfigurationApplication(ChatCompletion):
         response.set_response_id("test_id")
         response.set_created(0)
 
-        configuration = (
-            request.custom_fields.configuration
-            if request.custom_fields is not None
-            else None
-        )
-
         with response.create_single_choice() as choice:
-            choice.append_content(json.dumps(configuration))
+            choice.append_content(json.dumps(request.get_configuration()))
 
 
 def _echo_request_configuration(

@@ -322,40 +322,29 @@ class ChatCompletionRequest(AzureChatCompletionRequest):
 
 
 class Request(ChatCompletionRequest, FromRequestDeploymentMixin):
-    @model_validator(mode="before")
-    @classmethod
-    def _fallback_configuration(cls, values: Any) -> Any:
+    def get_configuration(self) -> dict[str, Any] | None:
         """
-        If the request doesn't carry its own configuration, take it from
-        the last assistant message that has custom_fields.configuration.
+        Returns the configuration of the request.
+
+        If the request carries its own `custom_fields.configuration`,
+        it is returned as is. Otherwise, the configuration is taken from
+        the last assistant message that has `custom_fields.configuration`.
         The client-sent configuration always wins; the fallback replaces
         the configuration wholesale (no merging).
         """
-        if not isinstance(values, dict):
-            return values
-
-        custom_fields = values.get("custom_fields")
-        if custom_fields is not None and not isinstance(custom_fields, dict):
-            return values
-        if isinstance(custom_fields, dict) and (
-            custom_fields.get("configuration") is not None
+        if (
+            self.custom_fields is not None
+            and self.custom_fields.configuration is not None
         ):
-            return values
+            return self.custom_fields.configuration
 
-        for message in reversed(values.get("messages") or []):
-            if not isinstance(message, dict):
+        for message in reversed(self.messages):
+            if message.role != Role.ASSISTANT:
                 continue
-            if message.get("role") != Role.ASSISTANT.value:
-                continue
-            message_fields = message.get("custom_fields")
-            if not isinstance(message_fields, dict):
-                continue
-            configuration: Any = message_fields.get("configuration")
-            if configuration is None:
-                continue
-            if custom_fields is None:
-                custom_fields = values["custom_fields"] = {}
-            custom_fields["configuration"] = dict(configuration)
-            break
+            if (
+                message.custom_fields is not None
+                and message.custom_fields.configuration is not None
+            ):
+                return message.custom_fields.configuration
 
-        return values
+        return None
