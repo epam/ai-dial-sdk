@@ -139,6 +139,7 @@ class CacheBreakpoint(ExtraAllowModel):
 
 class MessageCustomFields(ExtraAllowModel):
     cache_breakpoint: CacheBreakpoint | None = None
+    configuration: dict[str, Any] | None = None
 
 
 class Message(ExtraAllowModel):
@@ -321,4 +322,28 @@ class ChatCompletionRequest(AzureChatCompletionRequest):
 
 
 class Request(ChatCompletionRequest, FromRequestDeploymentMixin):
-    pass
+    def get_configuration(self) -> dict[str, Any] | None:
+        """
+        Returns the configuration of the request.
+
+        If the request carries its own `custom_fields.configuration`,
+        it is returned as is. Otherwise, the configuration is taken from
+        the last assistant message that has `custom_fields.configuration`.
+        The client-sent configuration always wins; the fallback replaces
+        the configuration wholesale (no merging).
+        """
+        if (
+            self.custom_fields is not None
+            and self.custom_fields.configuration is not None
+        ):
+            return self.custom_fields.configuration
+
+        for message in reversed(self.messages):
+            if (
+                message.role == Role.ASSISTANT
+                and message.custom_fields is not None
+                and message.custom_fields.configuration is not None
+            ):
+                return message.custom_fields.configuration
+
+        return None
